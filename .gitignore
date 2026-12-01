@@ -8,3 +8,7 @@ DerivedData/
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
+
+# Credentials (never disposable) and temporary work.
+.dev/
+/temporary/
