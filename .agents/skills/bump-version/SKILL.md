@@ -1,6 +1,6 @@
 ---
 name: bump-version
-description: Bump and publish Mac Mobile Dev Helper, then verify the public release and the update offered on the user's Mac. Use when the user asks to bump the version or release the current changes, including an explicit version.
+description: Test and build Mac Mobile Dev Helper locally, push the release, then verify publication and the update on the user's Mac. Use when asked to bump the version or release the current changes, including an explicit version.
 ---
 
 # Bump version
@@ -13,24 +13,24 @@ A version bump includes clearing local `dist`, incrementing the version, committ
 2. Use the version explicitly requested, or increment the latest integer release number by one (`v13` → `v14`). Determine the current version from the repository's actual release source; check remote tags to avoid collisions. Announce the old and new versions.
 3. Clear only `<repository-root>/dist`, including hidden generated files. A missing folder is fine. Resolve the repository root first; never use a broad clean command. If `dist` is a symlink, remove the link itself without following it. Leave `dist` absent or empty at the end.
 4. Update the repository's authoritative version and any coupled version metadata or lockfiles. Preserve environment overrides and the integer versioning convention. Select the new tag now and create it on the final commit after validation. Do not rewrite historical release references or introduce a second versioning system.
-5. Run appropriate existing checks before committing. Prefer checks that do not recreate `dist`; if a required build does recreate it, clear that generated folder again. Fix failures caused by the release changes. Stop on unresolved failures and report them without pushing.
-6. Review and stage the version changes and the completed work being released in this session. Include intentional code, documentation, and asset changes; inspect untracked files before staging. Preserve unrelated local work and do not silently include it. Commit with a message such as `chore: release v14`. Do not amend an existing commit unless requested.
-7. Push the commit to the chosen branch and, when the repository releases from tags, create and push the new version tag on that exact commit. Prefer one atomic push of the explicit branch and new tag when supported; otherwise push the branch successfully before the tag. Do not push all tags or force-push. If a push fails, inspect remote state before retrying; stop if recovery would require rewriting shared history or changing the release version/scope.
+5. Review and stage only the intended release changes, including the updated version. Inspect untracked files before staging. Preserve unrelated local work. Run `git diff --check` and `git diff --cached --check`. Commit with a message such as `chore: release v14`. Do not amend an existing commit unless requested.
+6. On the user's Mac, run `./scripts/release.sh "$tag" --push` from the repository root with the selected tag. This command tests and builds the committed `HEAD` in an isolated directory under `temporary/`, checks the app version, executable and signature, then creates the tag and pushes the branch and tag atomically. Use `--check` alone for a rehearsal. Never push a release tag by hand. GitHub only publishes and will not run the Mac checks.
+7. Stop on validation failure. Fix release-related problems, commit the corrections and repeat the local checks. If the push failed, inspect the local tag and both remote refs before retrying. Never force-push, push all tags or move a published tag. If both remote refs already match, continue with verification.
 8. Verify that the remote branch and release tag point to the intended commit. Always complete the publication and Mac checks below before reporting success.
 
 ## Verify every release
 
-1. Follow the **Release** workflow in GitHub Actions for the exact tag and commit. Wait for the tests and **Create GitHub Release** step to succeed. If the run fails or is cancelled, inspect its annotations and logs. For a transient runner failure, check whether the release already exists before retrying the same run. Never move a tag to retry publication.
+1. Follow the **Release** workflow in GitHub Actions for the exact tag and commit. Wait for the Linux **publish** job and its **Create GitHub Release** step to succeed. If the run fails or is cancelled, inspect its annotations and logs. For a transient runner failure, check whether the release already exists before retrying the same run. Never move a tag to retry publication.
 2. From the repository root on the user's Mac, run `bash .agents/skills/bump-version/scripts/verify-public-release.sh "$tag"` with the exact pushed tag. The script checks GitHub's public latest stable release and the updater's first-choice redirect. Retry briefly for propagation if they disagree. A Git tag alone can appear through the updater's fallback even when publication failed.
 3. Before installing anything, open the installed **Mac Mobile Dev Helper** on the user's Mac. Click **Check for Updates** to bypass the daily timer. Wait for the check to finish and verify the button reads **Update vOLD -> vNEW** with the installed version and the exact new tag. Leave the offer available unless the user requested installation. If the installed version is already current or newer, report that an upgrade offer could not be verified. Never downgrade the Mac to test it.
-4. Report the commit, branch, tag, test result, `dist` status, release link, and observed update button. If a check fails or the Mac is unavailable, state exactly what passed and what remains unverified. Keep publication and update visibility separate in the report.
+4. Report the commit, branch, tag, local test and build results, `dist` status, release link, and observed update button. If a check fails or the Mac is unavailable, state exactly what passed and what remains unverified. Keep publication and update visibility separate in the report.
 
 ## Mac Mobile Dev Helper conventions
 
 Apply these details only to `DawidMoza/mac-mobile-dev-helper`; recheck the files in case its release conventions have changed.
 
 - Published versions are sequential integer Git tags named `vN`. The first integer release is `v13`, following legacy `v0.1.12`; subsequent releases are `v14`, `v15`, and so on. Preserve old tags and compatibility with legacy versions in the updater. Use the latest release tag as the version baseline, rather than the fallback version in `scripts/build-app.sh`.
-- `.github/workflows/release.yml` runs on pushed `v*` tags and creates the GitHub Release. Pushing the release tag is part of this repository's version-bump workflow.
+- `.github/workflows/release.yml` runs on pushed integer version tags and publishes a source release using Ubuntu. The installer and updater still build the tagged source on each Mac.
 - Update the fallback `VERSION` in `scripts/build-app.sh` to the selected integer without the `v` prefix, retaining the environment override and `v`-prefix stripping. This keeps direct local builds aligned with the release. Installation and self-update already pass the tag through `VERSION`.
 - Keep the existing `BUNDLE_VERSION` convention unless the user requests a build-number change.
-- Run `swift test` and `git diff --check`. Do not run `scripts/build-app.sh` just for this workflow, because it repopulates `dist`.
+- The release script runs `swift test` and `scripts/build-app.sh` once locally. It cleans its own temporary build on exit. Verify the project's `dist` remains absent or empty.

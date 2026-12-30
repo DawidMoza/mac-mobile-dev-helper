@@ -3,29 +3,17 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+"
 
 permissions:
   contents: write
 
 jobs:
-  test-and-release:
-    runs-on: macos-latest
+  # scripts/release.sh tests and builds the tagged commit locally on macOS.
+  publish:
+    if: github.event.created
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Select latest Xcode
-        run: |
-          latest="$(ls /Applications | grep -E '^Xcode' | sort -V | tail -1)"
-          echo "Using ${latest}"
-          sudo xcode-select -s "/Applications/${latest}/Contents/Developer"
-          swift --version
-          xcodebuild -version
-
-      - name: Run tests
-        run: swift test
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -39,7 +27,7 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/DawidMoza/mac-mobile-dev-helper/main/scripts/install.sh | bash
             ```
 
-            Requirements: macOS 13+, Xcode Command Line Tools / Swift 6.
+            Requires macOS 13+ and Xcode Command Line Tools with Swift 6.2 or newer.
 
             To install this exact tag:
 

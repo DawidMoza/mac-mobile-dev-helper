@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/DawidMoza/mac-mobile-dev-helper/mai
 Requirements:
 
 - macOS 13 or newer
-- Xcode command-line tools with Swift 6
+- Xcode command-line tools with Swift 6.2 or newer
 - Android SDK Platform-Tools for the Android filesystem feature
 
 To install a specific tagged version:
@@ -114,12 +114,16 @@ Use the top-right **Check for Updates** button (left of the version), or **Mac M
 
 ## Release
 
-Releases use sequential integer tags: `v13`, `v14`, `v15`, and so on. `v13` follows the older `v0.1.12` release. Pushing a version tag runs tests and publishes GitHub Release notes. Distribution is source-only via the Terminal installer above — no downloadable app zip is attached.
+Releases use sequential integer tags starting with `v13` after the legacy `v0.1.12`. Update the fallback version in `scripts/build-app.sh` and commit the release changes first. Run the release command on a Mac with the matching tag.
 
 ```sh
-git tag v13
-git push origin v13
+./scripts/release.sh vN --check  # Optional local rehearsal. Replace N with the version number.
+./scripts/release.sh vN --push   # Validate, tag and push the branch and tag together.
 ```
+
+Both modes run the Swift tests and build a signed app from a clean copy of the committed source. They verify the version, executable and signature, then remove the temporary build. Only `--push` publishes the commit and tag. Use this command for releases because a manual tag push bypasses local validation.
+
+The **Release** workflow on Ubuntu publishes the GitHub Release and installation instructions. The installer and updater build from the tagged source on each Mac. After publication, follow the [release checks](.agents/skills/bump-version/SKILL.md#verify-every-release) to verify GitHub's latest release and the update offer in the installed app.
 
 ## License
 
