@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 
 @MainActor
 final class CleanupViewModel: ObservableObject {
@@ -11,10 +12,18 @@ final class CleanupViewModel: ObservableObject {
         var id: String { title + body }
     }
 
-    @Published private(set) var snapshot = CleanupSnapshot.empty
-    @Published var selectedCategoryIDs = Set(
+    @Published private(set) var snapshot = CleanupSnapshot.empty {
+        didSet {
+            selectedCategoryIDs.formIntersection(snapshot.categories.filter { !$0.items.isEmpty }.map(\.id))
+            if oldValue.customPaths?.items.map(\.path) != snapshot.customPaths?.items.map(\.path) {
+                selectedCustomPaths.removeAll()
+            }
+        }
+    }
+    @Published private(set) var selectedCategoryIDs = Set(
         CleanupCategoryID.allCases.filter(\.isSelectedByDefault)
     )
+    @Published private(set) var selectedCustomPaths = Set<String>()
     @Published private(set) var isWorking = false
     @Published private(set) var workingStatus = "Scanning or cleaning…"
     @Published private(set) var isXcodeRunning = false
@@ -28,10 +37,11 @@ final class CleanupViewModel: ObservableObject {
 
     var selectedItems: [CleanupItem] {
         var seen: Set<String> = []
-        return snapshot.categories
-            .filter { selectedCategoryIDs.contains($0.id) }
-            .flatMap(\.items)
-            .filter { seen.insert($0.path).inserted }
+        var items = snapshot.categories.filter { selectedCategoryIDs.contains($0.id) }.flatMap(\.items)
+        if !selectedCustomPaths.isEmpty {
+            items += snapshot.customPaths?.roots(selected: selectedCustomPaths) ?? []
+        }
+        return items.filter { seen.insert($0.path).inserted }
     }
 
     var selectedSize: Int64 {
@@ -56,13 +66,7 @@ final class CleanupViewModel: ObservableObject {
         guard !isWorking else { return }
         isWorking = true
         workingStatus = "Scanning…"
-        let updated = await service.scan()
-        let previousCustomItems = snapshot.categories.first { $0.id == .customPaths }?.items
-        let updatedCustomItems = updated.categories.first { $0.id == .customPaths }?.items
-        if previousCustomItems?.map(\.path) != updatedCustomItems?.map(\.path) {
-            selectedCategoryIDs.remove(.customPaths)
-        }
-        snapshot = updated
+        snapshot = await service.scan()
         isXcodeRunning = !NSRunningApplication
             .runningApplications(withBundleIdentifier: "com.apple.dt.Xcode")
             .isEmpty
@@ -75,7 +79,40 @@ final class CleanupViewModel: ObservableObject {
 
     func saveCustomPaths(_ text: String, replacing original: String) async throws {
         try await service.saveCustomPaths(text, replacing: original)
-        selectedCategoryIDs.remove(.customPaths)
+        selectedCustomPaths.removeAll()
+        await refreshCustomPaths()
+    }
+
+    private func refreshCustomPaths() async {
+        let updated = await service.scanCustomPaths()
+        if let index = snapshot.categories.firstIndex(where: { $0.id == .customPaths }) {
+            snapshot.categories[index] = updated
+        }
+    }
+
+    func addCustomPaths(_ paths: [String]) async {
+        await updateCustomPaths { list in
+            try await service.addCustomPaths(paths, to: list)
+        }
+    }
+
+    func removeCustomPath(_ entry: CustomPathList.Entry) async {
+        await updateCustomPaths { list in
+            try await service.removeCustomPath(entry, from: list)
+        }
+    }
+
+    private func updateCustomPaths(_ change: (CustomPathList) async throws -> Void) async {
+        guard !isWorking, let list = snapshot.customPaths else { return }
+        isWorking = true
+        workingStatus = "Updating custom paths…"
+        defer { isWorking = false }
+        do {
+            try await change(list)
+            await refreshCustomPaths()
+        } catch {
+            message = Message(title: "Could not update custom paths", body: error.localizedDescription)
+        }
     }
 
     func openCustomPathsFile() async throws {
@@ -84,11 +121,44 @@ final class CleanupViewModel: ObservableObject {
     }
 
     func setSelected(_ isSelected: Bool, categoryID: CleanupCategoryID) {
+        if categoryID == .customPaths {
+            selectedCustomPaths = isSelected ? Set(snapshot.customPaths?.items.map(\.path) ?? []) : []
+            return
+        }
         if isSelected {
             selectedCategoryIDs.insert(categoryID)
         } else {
             selectedCategoryIDs.remove(categoryID)
         }
+    }
+
+    func categorySelection(_ id: CleanupCategoryID) -> Binding<Bool> {
+        Binding(get: { self.selectedCategoryIDs.contains(id) },
+                set: { self.setSelected($0, categoryID: id) })
+    }
+
+    func customSelection(_ path: String) -> Binding<Bool> {
+        Binding(get: { self.selectedCustomPaths.contains(path) }, set: { selected in
+            // A selected folder always includes its children. Unchecking a child
+            // must also uncheck any parent that would otherwise delete it.
+            if selected {
+                let paths = self.snapshot.customPaths?.items.map(\.path) ?? []
+                self.selectedCustomPaths.formUnion(paths.filter { $0 == path || $0.hasPrefix(path + "/") })
+            } else {
+                self.selectedCustomPaths = self.selectedCustomPaths.filter {
+                    $0 != path && !$0.hasPrefix(path + "/") && !path.hasPrefix($0 + "/")
+                }
+            }
+        })
+    }
+
+    func groupSelections(_ group: CleanupGroupID) -> [Binding<Bool>] {
+        if group == .custom {
+            return snapshot.customPaths?.items.map { customSelection($0.path) } ?? []
+        }
+        return snapshot.categories
+            .filter { $0.id.group == group && !$0.items.isEmpty }
+            .map { categorySelection($0.id) }
     }
 
     func cleanSelected() async {

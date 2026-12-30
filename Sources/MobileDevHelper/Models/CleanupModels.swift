@@ -158,6 +158,7 @@ struct CleanupCategory: Identifiable, Sendable {
     let id: CleanupCategoryID
     let items: [CleanupItem]
     let scanErrors: [String]
+    var customPaths: CustomPathList?
 
     var totalAllocatedSize: Int64 {
         items.reduce(0) { $0 + $1.allocatedSize }
@@ -231,12 +232,16 @@ struct DiskUsage: Sendable {
 }
 
 struct CleanupSnapshot: Sendable {
-    let categories: [CleanupCategory]
+    var categories: [CleanupCategory]
     let cursorDatabase: CursorDatabaseStatus?
     let diskUsage: DiskUsage?
     var codexDatabases: [CodexDatabaseStatus] = []
     var runningAgents: Set<CleanupAgent> = []
     var agentDatabaseScanErrors: [String] = []
+
+    var customPaths: CustomPathList? {
+        categories.first { $0.id == .customPaths }?.customPaths
+    }
 
     var activeCursorDatabaseSize: Int64? {
         cursorDatabase?.allocatedSize

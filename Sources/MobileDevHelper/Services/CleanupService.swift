@@ -141,6 +141,14 @@ actor CleanupService {
         try customPaths.save(text, replacing: original)
     }
 
+    func addCustomPaths(_ paths: [String], to list: CustomPathList) throws {
+        try customPaths.add(paths, to: list)
+    }
+
+    func removeCustomPath(_ entry: CustomPathList.Entry, from list: CustomPathList) throws {
+        try customPaths.remove(entry, from: list)
+    }
+
     func prepareCustomPathsFileForEditing() throws -> URL {
         try customPaths.prepareFileForEditing()
     }
@@ -186,7 +194,7 @@ actor CleanupService {
         var failures: [CleanupFailure] = []
         let runningAgents = Set(Set(items.compactMap { $0.categoryID.agent }).filter(isAgentRunning))
         let configuredPaths = items.contains { $0.categoryID == .customPaths }
-            ? Set((try? customPaths.configuredPaths().urls.map(\.path)) ?? [])
+            ? Set((try? customPaths.configuredPaths().entries.compactMap { $0.url?.path }) ?? [])
             : []
 
         for item in items {
@@ -629,25 +637,33 @@ actor CleanupService {
         }
     }
 
-    private func scanCustomPaths() -> CleanupCategory {
+    func scanCustomPaths() -> CleanupCategory {
         do {
-            let configuration = try customPaths.configuredPaths()
-            var items: [CleanupItem] = []
-            var errors = configuration.errors
-
-            // Scan parents first so a child covered by a configured folder is counted once.
-            for url in configuration.urls.sorted(by: { $0.path < $1.path }) {
-                guard FileManager.default.fileExists(atPath: url.path),
-                      !items.contains(where: { url.path.hasPrefix($0.path + "/") }) else { continue }
-
+            var list = try customPaths.configuredPaths()
+            var seen: Set<String> = []
+            var errors: [String] = []
+            for index in list.entries.indices {
+                let entry = list.entries[index]
+                guard let url = entry.url else {
+                    let error = "Line \(entry.id + 1): \(CustomCleanupError.invalidPath.localizedDescription)"
+                    list.entries[index].issue = error
+                    errors.append(error)
+                    continue
+                }
+                guard seen.insert(url.path).inserted else {
+                    list.entries[index].issue = CustomCleanupError.duplicatePath.localizedDescription
+                    continue
+                }
+                guard FileManager.default.fileExists(atPath: url.path) else { continue }
                 do {
                     let size = try customTargetSize(at: url)
-                    items.append(CleanupItem(categoryID: .customPaths, path: url.path, allocatedSize: size))
+                    list.entries[index].item = CleanupItem(categoryID: .customPaths, path: url.path, allocatedSize: size)
                 } catch {
+                    list.entries[index].issue = error.localizedDescription
                     errors.append("\(url.path): \(error.localizedDescription)")
                 }
             }
-            return CleanupCategory(id: .customPaths, items: items, scanErrors: errors)
+            return CleanupCategory(id: .customPaths, items: list.roots(), scanErrors: errors, customPaths: list)
         } catch {
             return CleanupCategory(id: .customPaths, items: [], scanErrors: [error.localizedDescription])
         }

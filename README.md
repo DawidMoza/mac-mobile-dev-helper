@@ -47,7 +47,7 @@ ADB is discovered from `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the defaul
 
 ### Storage cleanup
 
-Cleanup options are organized into collapsible groups: **Mobile development**, **Cursor**, **Codex**, **Claude Code**, and **Custom Paths**. Groups start collapsed, and each header shows the available cleanup size plus the selected size and item count. Collapsing a group keeps its selections. Database compaction stays a separate action within its tool's group; conversation history is marked as permanent deletion.
+Click a group’s header or arrow to expand or collapse **Mobile development**, **Cursor**, **Codex**, **Claude Code**, or **Custom Paths**. The checkbox beside the header selects or clears every available cleanup row in that group. A dash means some rows are selected. Collapsing keeps your selections. The Codex and Claude Code group checkboxes include available conversation history, which is permanently deleted on confirmation. Database compaction remains a separate action.
 
 - Overall disk usage with used space, free space, and total capacity; updates on refresh and after cleanup
 - Xcode/CoreDevice incremental app-installation deltas
@@ -62,7 +62,11 @@ Cleanup options are organized into collapsible groups: **Mobile development**, *
 
 The built-in cleanup categories leave the active Cursor database, source repositories, simulators, Gradle caches, and the Android SDK alone. All cleanup categories are deselected by default. Clearing Xcode caches makes the next build or documentation lookup slower.
 
-Open **Storage Cleanup → Custom Paths → Edit Custom Paths…** to edit the list in the app or use **Open Text File** to edit it in your text editor. The UTF-8 file lives at `~/Library/Application Support/Mac Mobile Dev Helper/custom-cleanup-paths.txt` and survives app updates. Enter one absolute or `~/`-relative path per line. Blank lines and lines starting with `#` are ignored. Use **Refresh** after editing externally. A listed folder and its contents are deleted together when you select the custom category and confirm. The list stays saved so recreated files and folders can be cleaned again.
+#### Custom Paths
+
+- Choose **Add Path…** to select one or more files or folders. Each path gets its own checkbox, size or status, and **Remove** button. Removing a row only changes the list. Missing, duplicate, or protected entries can still be removed.
+- **Clean Selected…** permanently deletes the selected targets after confirmation. A selected folder includes everything inside it. Selecting a folder checks its listed descendants, and unchecking a descendant clears its selected parents. Nested selections count once. Paths stay listed after cleanup for reuse.
+- Use **Edit Custom Paths…** to paste or edit paths, including ones that do not exist yet. **Open Text File** opens the same UTF-8 file at `~/Library/Application Support/Mac Mobile Dev Helper/custom-cleanup-paths.txt`. Use one absolute or `~/`-relative path per line. Blank lines and lines starting with `#` are ignored. Use **Refresh** after external edits.
 
 Compacting `state.vscdb` keeps settings and replaces the file in place. In-app chat history may show “Loading Chat…” afterward; transcripts remain under `~/.cursor/projects`. This only needs a little free space for the new copy, so a disk filled by the database can still be compacted. Scanning a multi-gigabyte file can take a long time.
 

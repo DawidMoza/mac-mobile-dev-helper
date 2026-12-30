@@ -38,6 +38,7 @@ struct ContentView: View {
             }
             .padding(24)
         }
+        .disclosureGroupStyle(FullWidthDisclosureStyle())
         .frame(minWidth: 900, minHeight: 720)
         .task {
             updateModel.startAutomaticUpdateChecks()
@@ -79,7 +80,6 @@ struct ContentView: View {
         .sheet(isPresented: $isEditingCustomPaths) {
             CustomCleanupPathsView(model: model) {
                 isEditingCustomPaths = false
-                Task { await model.refresh() }
             }
         }
         .sheet(isPresented: $updateModel.isConfirmingUpdate) {
@@ -285,17 +285,18 @@ struct ContentView: View {
             )
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                cleanupCategories(categories)
-                if group == .cursor {
-                    cursorDatabaseNotice
-                } else if group == .codex {
-                    CodexDatabaseCleanupView(model: model)
-                } else if group == .custom {
-                    Button("Edit Custom Paths…") {
+                if group == .custom {
+                    CustomPathRows(model: model) {
                         isEditingCustomPaths = true
                     }
-                    .disabled(model.isWorking)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    cleanupCategories(categories)
+                    if group == .cursor {
+                        cursorDatabaseNotice
+                    } else if group == .codex {
+                        CodexDatabaseCleanupView(model: model)
+                            .disclosureGroupStyle(FullWidthDisclosureStyle())
+                    }
                 }
             }
             .padding(.top, 10)
@@ -307,13 +308,21 @@ struct ContentView: View {
                     Text("\(CleanupViewModel.format(availableSize)) available for cleanup")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                    if selectedItems.contains(where: { $0.categoryID.removesConversationHistory }) {
+                        Text("Includes permanent deletion of conversation history")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 Spacer()
-                Text("\(CleanupViewModel.format(selectedSize)) selected · \(selectedItems.count) item(s)")
+                Text("\(CleanupViewModel.format(selectedSize)) selected · \(selectedItems.count) \(selectedItems.count == 1 ? "item" : "items")")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(selectedItems.isEmpty ? Color.secondary : Color.accentColor)
             }
         }
+        .disclosureGroupStyle(FullWidthDisclosureStyle(
+            group: group, selections: model.groupSelections(group), isBusy: model.isWorking
+        ))
         .padding(14)
         .background(.background, in: RoundedRectangle(cornerRadius: 10))
         .overlay {
@@ -341,13 +350,7 @@ struct ContentView: View {
 
     private func categoryRow(_ category: CleanupCategory) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { model.selectedCategoryIDs.contains(category.id) },
-                    set: { model.setSelected($0, categoryID: category.id) }
-                )
-            )
+            Toggle("", isOn: model.categorySelection(category.id))
             .labelsHidden()
             .accessibilityLabel(category.id.title)
             .disabled(category.items.isEmpty || model.isWorking)
@@ -368,9 +371,8 @@ struct ContentView: View {
                         .font(.callout)
                         .foregroundStyle(.orange)
                 }
-                let errors = category.id == .customPaths ? category.scanErrors : Array(category.scanErrors.prefix(1))
-                if !errors.isEmpty {
-                    Text(errors.joined(separator: "\n"))
+                if let error = category.scanErrors.first {
+                    Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
@@ -454,6 +456,50 @@ struct ContentView: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(!model.canClean)
+        }
+    }
+}
+
+private struct FullWidthDisclosureStyle: DisclosureGroupStyle {
+    var group: CleanupGroupID?
+    var selections: [Binding<Bool>] = []
+    var isBusy = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                if let group {
+                    Toggle("Select all in \(group.title)", sources: selections.isEmpty ? [.constant(false)] : selections, isOn: \.self)
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                        .accessibilityLabel("Select all in \(group.title)")
+                        .disabled(isBusy || selections.isEmpty)
+                        .help(group == .codex || group == .claudeCode
+                              ? "Select all available items, including conversation history"
+                              : "Select all available items in \(group.title)")
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        configuration.isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                            .frame(width: 12)
+                            .accessibilityHidden(true)
+                        configuration.label
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            }
+            if configuration.isExpanded {
+                configuration.content
+            }
         }
     }
 }

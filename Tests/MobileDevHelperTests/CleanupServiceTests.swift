@@ -3,6 +3,145 @@ import XCTest
 @testable import MobileDevHelper
 
 final class CleanupServiceTests: XCTestCase {
+    @MainActor
+    func testListEditsRefreshOnlyCustomTargets() async throws {
+        let env = try TestEnvironment()
+        defer { env.remove() }
+        let model = CleanupViewModel(service: CleanupService(paths: env.paths))
+        let first = env.paths.temporaryDirectory.appendingPathComponent("first.apk")
+        let other = env.paths.temporaryDirectory.appendingPathComponent("later.apk")
+        let log = env.paths.homeDirectory.appendingPathComponent("custom.log")
+        try env.createFile(at: first, size: 2_048)
+        try env.createFile(at: log, size: 4_096)
+        await model.refresh()
+        model.setSelected(true, categoryID: .mobileBuildTemporaryFiles)
+        try env.createFile(at: other, size: 2_048)
+
+        try await model.saveCustomPaths("~/custom.log", replacing: "")
+        XCTAssertEqual(model.snapshot.category(.customPaths).items.map(\.path), [log.path])
+        XCTAssertEqual(model.selectedItems.map(\.name), ["first.apk"])
+        let row = try XCTUnwrap(model.snapshot.customPaths?.entries.first)
+        await model.removeCustomPath(row)
+        XCTAssertTrue(model.snapshot.category(.customPaths).items.isEmpty)
+        XCTAssertEqual(model.selectedItems.map(\.name), ["first.apk"])
+        let contents = try await model.readCustomPaths()
+        XCTAssertEqual(contents, "")
+        await model.refresh()
+        XCTAssertEqual(Set(model.snapshot.category(.mobileBuildTemporaryFiles).items.map(\.name)), ["first.apk", "later.apk"])
+    }
+
+    @MainActor
+    func testGroupCheckboxUsesOnlyAvailableRowsAndLeavesOtherGroupsAlone() async throws {
+        let env = try TestEnvironment()
+        defer { env.remove() }
+        try env.createFile(at: env.paths.coreDeviceDeltas.appendingPathComponent("install"), size: 2_048)
+        try env.createFile(at: env.paths.temporaryDirectory.appendingPathComponent("test.apk"), size: 4_096)
+        try env.createFile(at: env.paths.cursorBackup, size: 2_048)
+        let model = CleanupViewModel(service: CleanupService(paths: env.paths))
+        await model.refresh()
+
+        let group = model.groupSelections(.mobileDevelopment)
+        XCTAssertEqual(group.count, 2)
+        XCTAssertTrue(model.groupSelections(.custom).isEmpty)
+        XCTAssertTrue(model.groupSelections(.claudeCode).isEmpty)
+        model.setSelected(true, categoryID: .cursorBackup)
+        model.setSelected(true, categoryID: .coreDeviceDeltas)
+        XCTAssertEqual(group.filter(\.wrappedValue).count, 1)
+        group.forEach { $0.wrappedValue = true }
+        XCTAssertEqual(model.selectedCategoryIDs, [.cursorBackup, .coreDeviceDeltas, .mobileBuildTemporaryFiles])
+        XCTAssertTrue(group.allSatisfy(\.wrappedValue))
+        group.forEach { $0.wrappedValue = false }
+        XCTAssertEqual(model.selectedItems.map(\.path), [env.paths.cursorBackup.path])
+    }
+
+    @MainActor
+    func testCustomRowsPreserveTextAndRemoveOnlyTheChosenLine() async throws {
+        let env = try TestEnvironment()
+        defer { env.remove() }
+        let service = CleanupService(paths: env.paths)
+        let model = CleanupViewModel(service: service)
+        let first = env.paths.homeDirectory.appendingPathComponent("my log")
+        let second = env.paths.homeDirectory.appendingPathComponent("second")
+        try env.createFile(at: first, size: 4_096)
+        try env.createFile(at: second, size: 4_096)
+        let source = "# Keep comments\r\n  ~/my log  \r\n\r\n~/missing\r\nrelative\r\n~/my log\r\n~/.dev"
+        try FileManager.default.createDirectory(at: env.paths.homeDirectory.appendingPathComponent(".dev"),
+                                                withIntermediateDirectories: true)
+        try await service.saveCustomPaths(source, replacing: "")
+        await model.refresh()
+        let list = try XCTUnwrap(model.snapshot.customPaths)
+        XCTAssertEqual(list.entries.map(\.text), ["~/my log", "~/missing", "relative", "~/my log", "~/.dev"])
+        XCTAssertEqual(list.entries.compactMap(\.issue).count, 3)
+        XCTAssertEqual(model.groupSelections(.custom).count, 1)
+        await model.removeCustomPath(list.entries[1])
+        await model.addCustomPaths([first.path, second.path, second.path])
+        let persisted = try await service.readCustomPaths()
+        XCTAssertEqual(persisted, source.replacingOccurrences(of: "~/missing\r\n", with: "") + "\r\n\(second.path)\r\n")
+        let last = try XCTUnwrap(model.snapshot.customPaths?.entries.last)
+        await model.removeCustomPath(last)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertEqual(model.snapshot.customPaths?.items.map(\.path), [first.path])
+        XCTAssertTrue(model.selectedItems.isEmpty)
+    }
+
+    @MainActor
+    func testCustomRowsSelectIndependentlyAndCountSelectedFoldersOnce() async throws {
+        let env = try TestEnvironment()
+        defer { env.remove() }
+        let service = CleanupService(paths: env.paths)
+        let model = CleanupViewModel(service: service)
+        let folder = env.paths.homeDirectory.appendingPathComponent("output")
+        let file = folder.appendingPathComponent("one.log")
+        let sibling = folder.appendingPathComponent("two.log")
+        let other = env.paths.homeDirectory.appendingPathComponent("output2")
+        for path in [file, sibling, other] { try env.createFile(at: path, size: 4_096) }
+        await model.refresh()
+        await model.addCustomPaths([file.path, other.path, folder.path])
+        let choices = model.groupSelections(.custom)
+        XCTAssertEqual(choices.count, 3)
+        XCTAssertTrue(model.selectedItems.isEmpty)
+        choices.forEach { $0.wrappedValue = true }
+        XCTAssertEqual(Set(model.selectedItems.map(\.path)), [other.path, folder.path])
+        XCTAssertEqual(model.selectedSize, model.snapshot.category(.customPaths).totalAllocatedSize)
+        model.customSelection(file.path).wrappedValue = false
+        XCTAssertEqual(model.selectedItems.map(\.path), [other.path])
+        choices.forEach { $0.wrappedValue = false }
+        model.customSelection(file.path).wrappedValue = true
+        XCTAssertEqual(model.selectedItems.map(\.path), [file.path])
+        await model.cleanSelected()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sibling.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertEqual(model.snapshot.customPaths?.entries.count, 3)
+        XCTAssertEqual(model.groupSelections(.custom).count, 2)
+        XCTAssertTrue(model.selectedCustomPaths.isEmpty)
+    }
+
+    @MainActor
+    func testCustomRowActionsNeverOverwriteAnExternalEdit() async throws {
+        let env = try TestEnvironment()
+        defer { env.remove() }
+        let service = CleanupService(paths: env.paths)
+        let model = CleanupViewModel(service: service)
+        try env.createFile(at: env.paths.homeDirectory.appendingPathComponent("original"), size: 4_096)
+        try await service.saveCustomPaths("~/original", replacing: "")
+        await model.refresh()
+        let row = try XCTUnwrap(model.snapshot.customPaths?.entries.first)
+        model.groupSelections(.custom).forEach { $0.wrappedValue = true }
+        let external = "# Edited elsewhere\n~/new\n"
+        try await service.saveCustomPaths(external, replacing: "~/original")
+        await model.removeCustomPath(row)
+        XCTAssertNotNil(model.message)
+        model.message = nil
+        await model.addCustomPaths(["~/extra"])
+        XCTAssertNotNil(model.message)
+        let result = try await service.readCustomPaths()
+        XCTAssertEqual(result, external)
+        await model.refresh()
+        XCTAssertTrue(model.selectedCustomPaths.isEmpty)
+        XCTAssertEqual(model.snapshot.customPaths?.entries.map(\.text), ["~/new"])
+    }
+
     func testCustomPathsPersistAcrossLaunchesAndCanBeCleanedAgain() async throws {
         let environment = try TestEnvironment()
         defer { environment.remove() }
